@@ -14,8 +14,8 @@ import time
 DEFAULT_ROOT = Path('data/runs/objective_lr_comparison')
 OBJECTIVES = ('bt', 'weighted-bt', 'ordinal')
 LEARNING_RATES = (3e-4,)
-SEEDS = (0, 1)
-INITIAL_EPOCHS = {500: 10, 4000: 2}
+SEEDS = (0,)
+INITIAL_EPOCHS = {500: 10, 2000: 4, 4000: 2}
 
 
 def write_json(path, value):
@@ -55,15 +55,16 @@ def curve_diagnostic(report):
             'minimum_objective_loss': min(h['validation']['objective_loss'] for h in history)}
 
 
-def build_command(config, epochs, folder):
+def build_command(config, epochs, folder, model):
     command = [sys.executable, '-u', 'scripts/train_lora_bt.py',
                '--budget', str(config['budget']), '--seed', str(config['seed']),
                '--objective', config['objective'], '--learning-rate', str(config['learning_rate']),
                '--epochs', str(epochs), '--input-format', 'qwen-chat',
                '--truncation-policy', 'preserve-response', '--max-length', '2048',
-               '--targets', 'broad', '--rank', '8', '--microbatch', '2',
+               '--targets', 'broad', '--rank', '8', '--microbatch', '4',
                '--accumulation', '16', '--eval-steps', '16' if config['budget'] == 500 else '50',
-               '--validation-only', '--output-dir', str(folder)]
+               '--validation-only', '--output-dir', str(folder),
+               '--model', str(model)]
     if config['objective'] == 'weighted-bt':
         command.extend(['--alpha', '1'])
     if (folder / 'last.pt').exists():
@@ -133,7 +134,7 @@ def summarize(root, status, active=None, failure=None):
     return result
 
 
-def prepare(root):
+def prepare(root, model):
     from embed_helpsteer2 import load_rows
     from train_bt import validate_splits
     data = Path('data/processed/helpsteer2')
@@ -153,8 +154,8 @@ def prepare(root):
             raise ValueError('Budgets must be nested within each seed')
     paths.extend(Path('scripts') / n for n in
                  ('train_lora_bt.py', 'reward_inputs.py', 'run_objective_comparison.py', 'plot_objective_comparison.py'))
-    paths.extend(Path('data/models/Qwen3-0.6B') / n for n in ('config.json', 'tokenizer_config.json'))
-    protocol = {'model': 'data/models/Qwen3-0.6B', 'objectives': list(OBJECTIVES),
+    paths.extend(Path(model) / n for n in ('config.json', 'tokenizer_config.json'))
+    protocol = {'model': str(model), 'objectives': list(OBJECTIVES),
                 'weighted_bt_alpha': 1, 'weighted_bt_normalization': 'mean magnitude over training subset',
                 'ordinal': 'symmetric cumulative logit, learned positive threshold gaps, zero central threshold',
                 'learning_rates': list(LEARNING_RATES), 'seeds': list(SEEDS), 'budgets': list(INITIAL_EPOCHS),
@@ -180,7 +181,7 @@ def prepare(root):
     write_json(target, protocol)
 
 
-def run_trial(root, config, epochs):
+def run_trial(root, config, epochs, model):
     name = trial_name(config['budget'], config['objective'], config['learning_rate'], config['seed'])
     folder = root / name
     folder.mkdir(exist_ok=True)
@@ -192,7 +193,7 @@ def run_trial(root, config, epochs):
         if report['epochs'] >= epochs:
             return report
         write_json(folder / f'metrics_epochs_{report["epochs"]}.json', report)
-    command = build_command(config, epochs, folder)
+    command = build_command(config, epochs, folder, model)
     write_json(root / 'active.json', dict(config, epochs=epochs, command=command))
     summarize(root, 'running', dict(config, epochs=epochs))
     print(json.dumps({'starting': name, 'epochs': epochs, 'command': command}), flush=True)
@@ -238,16 +239,18 @@ def run_trial(root, config, epochs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=DEFAULT_ROOT)
+    parser.add_argument('--model', type=Path, default=Path('data/models/Qwen3-0.6B'),
+                        help='Path to the base model directory (default: data/models/Qwen3-0.6B)')
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
-    prepare(args.root)
+    prepare(args.root, args.model)
     if args.prepare_only:
         summarize(args.root, 'prepared')
         print(f'Prepared {sum(len(configurations(b)) for b in INITIAL_EPOCHS)} configurations; no training launched')
         return
     try:
         for budget, initial in INITIAL_EPOCHS.items():
-            reports = [run_trial(args.root, config, initial) for config in configurations(budget)]
+            reports = [run_trial(args.root, config, initial, args.model) for config in configurations(budget)]
             decision = {'budget': budget, 'epoch_cap': initial, 'extended_epochs': None,
                         'reason': 'User-requested fixed ceiling; automatic extension disabled',
                         'diagnostics': [curve_diagnostic(r) for r in reports]}

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Train a LoRA reward model with BT, weighted BT, or ordinal supervision."""
 import argparse
+import sys
 from collections import Counter
 import hashlib
 from importlib.metadata import version
@@ -152,7 +153,7 @@ def main():
     p.add_argument('--budget', type=int, default=4000)
     p.add_argument('--seed', type=int, default=0, help='Subset, model initialization, and epoch ordering seed')
     p.add_argument('--objective', choices=['bt', 'weighted-bt', 'ordinal'], default='bt')
-    p.add_argument('--ordinal-initialization', choices=['constant', 'train-frequency'], default='constant')
+    p.add_argument('--ordinal-initialization', choices=['constant', 'train-frequency'], default='train-frequency')
     p.add_argument('--alpha', type=float, help='Strength exponent for weighted BT (default: 1)')
     p.add_argument('--max-length', type=int, default=1024)
     p.add_argument('--learning-rate', type=float, default=1e-4)
@@ -175,7 +176,9 @@ def main():
     p.add_argument('--smoke-pairs', type=int, default=0, help='Training-only timing check; does not evaluate test')
     args = p.parse_args()
     if args.ordinal_initialization != 'constant' and args.objective != 'ordinal':
-        p.error('--ordinal-initialization train-frequency requires --objective ordinal')
+        if any(arg in sys.argv for arg in ('--ordinal-initialization',)):
+            p.error('--ordinal-initialization train-frequency requires --objective ordinal')
+        args.ordinal_initialization = 'constant'
     if args.extend_epochs and not args.resume:
         p.error('--extend-epochs requires --resume')
     if args.revise_epochs and (not args.resume or args.extend_epochs):
