@@ -1,0 +1,3 @@
+-r requirements-diagnostics.txt
+peft==0.18.1
+accelerate==1.16.0
