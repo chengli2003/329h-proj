@@ -21,7 +21,8 @@ def main():
     p.add_argument('--data-dir', type=Path, default=Path('data/processed/helpsteer2'))
     args = p.parse_args()
     if args.output.exists():
-        raise RuntimeError('Test output already exists; refusing to repeat evaluation')
+        print(f'Skipping {args.run_dir}: output already exists at {args.output}')
+        return
     report = json.loads((args.run_dir / 'metrics.json').read_text())
     test_path = args.data_dir / 'test.jsonl'
     expected = {Path(k).name: v for k, v in report['source_sha256'].items()}

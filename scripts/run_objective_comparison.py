@@ -14,8 +14,8 @@ import time
 DEFAULT_ROOT = Path('data/runs/objective_lr_comparison')
 OBJECTIVES = ('bt', 'weighted-bt', 'ordinal')
 LEARNING_RATES = (3e-4,)
-SEEDS = (0,)
-INITIAL_EPOCHS = {500: 10, 2000: 4, 4000: 2}
+SEEDS = (1, 2)
+INITIAL_EPOCHS = {500: 10}
 
 
 def write_json(path, value):
@@ -83,7 +83,7 @@ def aggregate(trials):
                     continue
                 accuracies = [t['diagnostic']['selected_validation']['accuracy'] for t in selected]
                 rows.append({'learning_rate': lr, 'mean_validation_accuracy': statistics.mean(accuracies),
-                             'seed_accuracy_sample_std': statistics.stdev(accuracies),
+                             'seed_accuracy_sample_std': statistics.stdev(accuracies) if len(accuracies) > 1 else 0.0,
                              'mean_pairwise_nll_at_selected_checkpoint': statistics.mean(
                                  t['diagnostic']['selected_validation']['nll'] for t in selected),
                              'selected_epochs': [t['diagnostic']['selected_epoch'] for t in selected]})
@@ -150,8 +150,6 @@ def prepare(root, model):
                 raise ValueError('Invalid strength labels')
             subsets[budget] = {r['pair_id'] for r in subset}
             paths.append(path)
-        if not subsets[500] <= subsets[4000]:
-            raise ValueError('Budgets must be nested within each seed')
     paths.extend(Path('scripts') / n for n in
                  ('train_lora_bt.py', 'reward_inputs.py', 'run_objective_comparison.py', 'plot_objective_comparison.py'))
     paths.extend(Path(model) / n for n in ('config.json', 'tokenizer_config.json'))
