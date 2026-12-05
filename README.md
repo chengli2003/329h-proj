@@ -1,344 +1,189 @@
-# CS 329H — HelpSteer2-Preference preprocessing starter
+# CS 329H — When Does Preference Strength Improve Sample-Efficient Reward Modeling?
 
-This repository prepares **NVIDIA HelpSteer2-Preference** for the project
-“When Does Preference Strength Improve Sample-Efficient Reward Modeling?”
+This project trains Qwen3 reward models on HelpSteer2-Preference and compares
+standard Bradley–Terry (BT), strength-weighted BT, and an ordinal objective.
+The primary comparison uses 500 training pairs and seeds 0, 1, and 2. The
+2,000- and 4,000-pair comparisons use seed 0. All runs share the same held-out
+HelpSteer2 test pairs.
 
-## Quickstart
+## 1. Set up the environment
 
-Use Python 3.12 for this project's pinned dependencies. The pinned
-`datasets==3.6.0` / `dill==0.3.8` combination fails during serialization on
-Python 3.14. On this machine, `.venv` uses Python 3.12 whereas `.venv-1` uses
-Python 3.14; run `.venv/Scripts/python.exe` explicitly to avoid mixing them.
-Install the pinned dependency:
+The commands below use Bash on Linux or a SageMaker Studio GPU terminal.
+Use Python 3.12 and a CUDA-enabled PyTorch build compatible with your NVIDIA
+driver. On a machine without CUDA PyTorch, use the
+[PyTorch installation selector](https://pytorch.org/get-started/locally/)
+to install it into the virtual environment before installing project dependencies.
 
 ```bash
-python -m venv .venv
-# Activate it (on Windows: .venv\\Scripts\\activate)
+git clone https://github.com/chengli2003/329h-proj.git
+cd 329h-proj
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-python scripts/preprocess_helpsteer2.py
-python -m unittest discover -s tests -v
+python -m pip install -r requirements-experiments.txt
+python -c 'import torch; print(torch.__version__, torch.version.cuda); assert torch.cuda.is_available()'
 ```
 
-This downloads the preference annotations on the first run (requires internet),
-and writes files to `data/processed/helpsteer2/`. Running the script again with
-the same source version and arguments gives deterministic outputs. For maximum
-reproducibility, record the dataset commit/hash in your experiment log (or
-provide a downloaded immutable JSONL source using `--input-jsonl`).
+Use `requirements.txt` for CPU-only preprocessing, `requirements-lora.txt`
+for training and checkpoint evaluation, and `requirements-experiments.txt`
+for those tasks plus plotting. The bootstrap scripts need only NumPy.
+On Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1` or
+invoke `.\.venv\Scripts\python.exe` directly.
 
-### Offline / small-scale smoke test
+## 2. Generate the data and download the backbone
 
-You can supply your own JSONL file containing the five required source fields:
-`split`, `prompt`, `response_1`, `response_2`, `preference_strength`.
+The preprocessor downloads the preference annotations from
+[NVIDIA HelpSteer2](https://huggingface.co/datasets/nvidia/HelpSteer2/tree/main/preference).
+It retains official validation, excludes ties from the primary comparisons,
+and splits the remaining eligible training prompts into train and test using
+split seed 329 and a 20% test fraction. Training subsets are nested within each
+seed. The same validation and test files are used across all seeds and budgets.
 
 ```bash
-python scripts/preprocess_helpsteer2.py --input-jsonl path/to/preference.jsonl --out-dir data/processed/offline --budgets 5 10 --seeds 0
+DATA=data/processed/helpsteer2
+MODEL=data/models/Qwen3-4B
+ROOT=data/runs/qwen3-4b-objectives
+
+python scripts/preprocess_helpsteer2.py --out-dir "$DATA" \
+  --split-seed 329 --test-fraction 0.20 --budgets 500 2000 4000 --seeds 0 1 2
+hf download Qwen/Qwen3-4B --local-dir "$MODEL"
 ```
 
-The repository provides preprocessing, LoRA reward-model training, and evaluation.
-The included tests use synthetic data and do not download the real dataset.
+The trainer loads [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B) from local
+files. For exact reproduction, use the original processed splits and model
+snapshot if available. The historical dataset and backbone revision IDs are
+unverified here. For new runs, record the Hugging Face revisions, Git commit,
+and installed dependency versions. To generate splits offline, pass
+`--input-jsonl path/to/preference.jsonl` instead of downloading the dataset.
+The source JSONL needs `split`, `prompt`, `response_1`, `response_2`, and
+`preference_strength`.
 
-## Source and label conventions
+## 3. Train the comparison
 
-- Dataset: https://huggingface.co/datasets/nvidia/HelpSteer2
-- Load preference annotations with `load_dataset("nvidia/HelpSteer2", data_dir="preference")["train"]`.
-  This *physical* train split contains rows with `split="train"` and `split="val"`.
-  Preprocessing canonicalizes `val` to `validation` (and also accepts `validation`).
-- Strength `-3,-2,-1` prefers `response_1`; `1,2,3` prefers `response_2`.
-  Strength zero means a tie, retained in `ties_descriptive.jsonl` only.
-- `magnitude = abs(preference_strength)` and `chosen`/`rejected` are provided.
-- Prefer using normalized strength weights **inside each training subset**:
-  `w_i = m_i**alpha / mean_j(m_j**alpha)` for alpha 0, 0.5, 1, 1.5, or 2.
-
-## Partitioning design
-
-1. Validate source fields and remove malformed comparisons, identical responses,
-   exact duplicate pairs, and duplicate pairs with conflicting annotations/split.
-   Preserve ties separately, but exclude them from primary BT experiments.
-2. Preserve NVIDIA's original `validation` portion for all tuning.
-3. Remove original-training examples whose normalized prompt exactly matches
-   an official validation prompt to prevent leakage.
-4. Group remaining original-training pairs by normalized prompt and use one
-   **fixed split seed** (329) to assign 20% of prompt groups to in-domain test.
-   The remainder are training. The 20% is by prompt groups, so exact pair ratios
-   can differ if prompts contain multiple comparisons.
-5. Shuffle training pair IDs separately for seeds 0–4. Within a seed, budgets
-   250, 500, 1000, 2000, 4000 are **prefixes of one permutation**, hence nested.
-   If fewer eligible pairs exist, a budget is capped and its actual size logged.
-6. Keep the partitions fixed across all `alpha` and seed experiments; only the
-   sampled *training subset* varies by seed. Never tune on the test partition.
-
-Dedup and prompt leakage checks use whitespace-normalized *exact equality*;
-paraphrases or semantically similar prompts are not automatically detected.
-The script does not yet implement a cross-dataset audit against RewardBench.
-
-## Output structure
-
-```text
-data/processed/helpsteer2/
-  train.jsonl
-  validation.jsonl
-  test.jsonl
-  ties_descriptive.jsonl
-  manifest.json
-  subsets/
-    seed_0/
-      budget_250.jsonl
-      budget_500.jsonl
-      ...
-    seed_1/
-    ...
-    seed_4/
-```
-
-Every primary row contains `pair_id`, `prompt_id`, `prompt`, `chosen`,
-`rejected`, `response_1`, `response_2`, `preference_strength`, `magnitude`,
-and `source_split`. The `manifest.json` logs source counts, exclusions,
-partition sizes, strength distribution, seeds, and actual budget sizes.
-
-## Next steps
-
-1. Train LoRA reward models with standard BT, weighted BT, or the ordinal objective.
-2. Tune hyperparameters only on official HelpSteer2 validation.
-3. Evaluate once on fixed in-domain test and independently on RewardBench.
-4. Audit exact and near-duplicate prompts against RewardBench when obtaining it.
-
-Code authored for this starter, not copied from third-party implementation.
-
-## Native Qwen chat and paired truncation
-
-The new `--input-format qwen-chat` mode uses the **installed tokenizer's native
-chat template**, with a user prompt and a completed assistant response,
-`add_generation_prompt=False`, and `enable_thinking=False`. Qwen's template may
-include its empty thinking block; no reasoning is generated. Candidate text is
-preserved rather than parsed as a separate reasoning trace. Trailing template
-newlines after the generated assistant EOS are removed so that the sequence
-classifier scores the EOS, which is the final non-padding token.
-
-Tokenization is performed on the rendered chat in one pass. Fast-tokenizer
-offsets identify prompt and response content. Truncation preserves role/control
-tokens, boundary-crossing BPE tokens, and the final assistant EOS. The chosen
-and rejected candidate always retain the **same prompt tokens**, using a shared
-budget based on both response lengths. Neither labels nor preference strength
-influence the budget.
-
-Supported chat policies:
-
-- `preserve-response` (chat default): shorten prompt content first, while
-  retaining up to at least 64 prompt-content tokens. Cut a response only when
-  it still cannot fit. Prompt content keeps its beginning and end by default.
-- `balanced`: allocate roughly half the available content budget to the prompt
-  when both sides are long, retaining more prompt context at the cost of more
-  response truncation. Unused response space is returned to the prompt.
-- `--response-retention head-tail`: when responses must be shortened, keep their
-  beginning and ending instead of only the beginning (`head`, the default).
-
-`--min-prompt-tokens`, `--min-response-tokens` (default 32), and
-`--prompt-retention head|tail|head-tail` are configurable. These are minima only
-when enough content exists. Very small token limits that cannot fit the chat
-structure and requested minima raise an error. Removing middle content can lose
-important context or join nonadjacent text; token retention does not guarantee
-better preference accuracy.
-
-For a fresh validation-only run using the previous winning hyperparameters:
+Smoke-test the GPU before running the grid. This processes 32 pairs with the
+current trainer and prints timing and peak allocated GPU memory.
 
 ```bash
-./.venv/Scripts/python.exe scripts/train_lora_bt.py --input-format qwen-chat --truncation-policy preserve-response --targets broad --rank 8 --learning-rate 3e-4 --max-length 1024 --epochs 2 --validation-only --output-dir data/runs/chat_preserve_response
+python scripts/train_lora_bt.py --model "$MODEL" --data-dir "$DATA" \
+  --output-dir "$ROOT/smoke" --budget 4000 --seed 0 --objective bt \
+  --input-format qwen-chat --truncation-policy preserve-response \
+  --max-length 2048 --rank 8 --targets broad --microbatch 1 --accumulation 16 \
+  --smoke-pairs 32
 ```
 
-Compare `--truncation-policy balanced` in a **different output directory**, then
-optionally compare `--response-retention head-tail` or a 2048-token limit
-(`--microbatch 2`). Keep the data, optimizer settings, selection criterion, and
-maximum epochs fixed while comparing input policies. Do not select policies by
-repeated test evaluation.
+The main comparison uses learning rate `3e-4`, broad rank-8 LoRA, native
+Qwen chat formatting, a 2,048-token cap, and an effective batch of 16 pairs.
+Weighted BT uses strength exponent 1. Each run selects its checkpoint by
+validation pairwise accuracy, with the earliest checkpoint winning exact ties.
 
-The old `plain`/`right` path remains the default, reproduces existing inputs,
-and can resume legacy optimizer checkpoints. Chat mode requires fresh training;
-resume refuses incompatible formats/policies/template hashes. Training records
-the policy, preprocessing version, template hash, and prompt/response token-loss
-counts. `evaluate_lora_run.py` automatically restores preprocessing from the
-saved training metadata, with a legacy fallback for existing models.
+| Training pairs | Training seeds | Epochs | Validate every |
+|---:|---|---:|---:|
+| 500 | 0, 1, 2 | 10 | 16 updates |
+| 2,000 | 0 | 4 | 50 updates |
+| 4,000 | 0 | 2 | 50 updates |
 
-The CPU-only audit results were saved to `data/diagnostics/chat_truncation_audit.json`. The audit includes naïve
-right-truncated chat as a **reference only**, not a supported training policy.
-At 1024 tokens, the native-chat reference loses 89,359 response-content tokens
-and makes 11 training pairs identical. `preserve-response` loses 20,208 response
-tokens and makes no pairs identical; it removes more prompt content in exchange.
-At 2048 tokens, `preserve-response` retains all response-content tokens in the
-audited train/validation inputs. These are retention statistics, not accuracy
-results. All chat policies retain the generated response-end EOS.
-
-## Existing plain-format pilot
-
-`scripts/train_lora_bt.py` trains Qwen3-0.6B (the language-model checkpoint)
-with a new scalar reward head and LoRA adapters in each `q_proj`/`v_proj`.
-This is a separate experiment from the frozen Qwen3-Embedding model. It changes
-the checkpoint and token limit as well as making the representation trainable;
-an accuracy difference cannot be attributed exclusively to LoRA.
-
-Use Python 3.12, CUDA-enabled PyTorch, and `requirements-lora.txt`. Download
-`Qwen/Qwen3-0.6B` into `data/models/Qwen3-0.6B` with Hugging Face
-`snapshot_download` before training. The script loads local model files only.
+The loop below reproduces the comparison design. It starts at microbatch 1
+for GPU headroom. For exact reruns, use each original trial's recorded
+microbatch and ordinal initialization from its metrics or training log.
+The current trainer defaults to frequency-based initialization for ordinal
+runs. Set `--ordinal-initialization constant` for a trial whose original
+settings used constant initialization. The standalone comparison runner has
+its own preset grid, so the explicit loop keeps the budgets and seeds visible.
 
 ```bash
-./.venv/Scripts/python.exe scripts/train_lora_bt.py
+(
+  set -e
+  for budget in 500 2000 4000; do
+    case "$budget" in
+      500) seeds=(0 1 2); epochs=10; eval_steps=16 ;;
+      2000) seeds=(0); epochs=4; eval_steps=50 ;;
+      4000) seeds=(0); epochs=2; eval_steps=50 ;;
+    esac
+    for seed in "${seeds[@]}"; do
+      for objective in bt weighted-bt ordinal; do
+        python scripts/train_lora_bt.py --model "$MODEL" --data-dir "$DATA" \
+          --output-dir "$ROOT/budget${budget}_${objective}_lr0.0003_seed${seed}" \
+          --budget "$budget" --seed "$seed" --objective "$objective" \
+          --learning-rate 3e-4 --epochs "$epochs" --eval-steps "$eval_steps" \
+          --input-format qwen-chat --truncation-policy preserve-response \
+          --max-length 2048 --rank 8 --targets broad --microbatch 1 \
+          --accumulation 16 --validation-only
+      done
+    done
+  done
+)
 ```
 
-Use `--budget` and `--seed` to select an existing nested subset. The seed also
-controls model initialization and epoch shuffling. The defaults are budget 4000
-and seed 0.
+To reproduce the separate 4,000-pair learning-rate follow-up, run that budget
+with seed 0 and `--learning-rate 1e-4` under a separate output root.
 
-```powershell
-./.venv/Scripts/python.exe scripts/train_lora_bt.py --budget 1000 --seed 2 --objective weighted-bt --alpha 0.5
-./.venv/Scripts/python.exe scripts/train_lora_bt.py --budget 1000 --seed 2 --objective ordinal
-```
+## 4. Score held-out checkpoints and bootstrap the results
 
-Standard BT is the default. Weighted BT uses `magnitude**alpha`, normalized to
-mean one over the training subset, and defaults to `--alpha 1`. All LoRA
-objectives select by validation pairwise accuracy, keeping the earlier
-checkpoint on an exact tie.
-The ordinal objective fits the six signed non-tie categories with symmetric
-cutoffs. It reports ordinal log loss and binary metrics
-and saves the threshold gaps in the run report for
-`evaluate_lora_run.py`.
-
-Defaults: corrected `data/processed/helpsteer2`, budget 4000, seed 0, alpha 0,
-one epoch, rank 8, LoRA alpha 16 (distinct from loss weighting alpha), dropout
-0.05, learning rate 1e-4, AdamW weight decay 0.01, gradient norm clipping at 1,
-and 1024-token right truncation. A microbatch has 4 comparisons (8 sequences);
-gradients accumulate to 16 comparisons per optimizer step. Similar-length
-comparisons within each effective batch are grouped to reduce padding.
-Gradient checkpointing and SDPA attention reduce memory. BF16 is used when the
-GPU supports it; otherwise FP16 with gradient scaling is used.
-
-The learning rate and weight decay are fixed pilot choices. Every 50 optimizer
-steps and at the final step, evaluate all official validation pairs; retain the
-adapter/head with maximum validation pairwise accuracy. Reload that checkpoint and
-evaluate the held-out HelpSteer2 test set once. Test does not select parameters.
-No RewardBench evaluation or full alpha/budget grid is performed by this script.
-
-Outputs in `data/runs/lora_bt_budget4000_seed0`:
-
-- `best_adapter/`: PEFT adapter, trained scalar head, and tokenizer.
-- `best_trainable.pt`: small tensor-only checkpoint for exact local reload.
-- `progress.jsonl`: settings, truncation counts, training progress, validation.
-- `metrics.json`: selection, test results, versions, source hashes and settings.
-- `test_predictions.jsonl`: per-comparison margins and correctness.
-
-`--smoke-pairs 32 --output-dir data/runs/lora_smoke` runs a training-only timing
-check without test evaluation. `--microbatch 1` can reduce GPU memory usage while
-keeping `--accumulation 16` effective comparisons. Completed output directories
-are protected against accidental reruns; interrupted runs are not automatically
-resumed. Use a fresh output directory for an intentional restart.
-
-The completed November 17 pilot selected step 250 by validation NLL (0.58897;
-validation accuracy 67.90%). Held-out test accuracy was 64.89% on 1,353 pairs,
-with NLL 0.62548. The frozen baseline on identical data scored 57.28% and
-0.67474 NLL. This is a single-seed exploratory comparison, and the backbone
-checkpoint and token limit differ in addition to the training method.
-The run took 61 minutes on an RTX 3050 8GB, with peak PyTorch allocated VRAM
-of 2.23 GiB (reserved/driver memory is higher). Right truncation affected 4.98%
-of training inputs and 5.47% of test inputs. RewardBench was not evaluated.
-
-## Staged LoRA improvement experiments
+Use the `best_adapter/` and `metrics.json` from each training run. The evaluator
+uses the saved preprocessing, verifies the test-file hash, and loads the
+backbone from the path recorded in the training metrics. Run from the same repo
+root or make that path available in your evaluation environment.
 
 ```bash
-./.venv/Scripts/python.exe scripts/run_lora_improvements.py
+(
+  set -e
+  for budget in 500 2000 4000; do
+    seeds=(0)
+    if [[ "$budget" == 500 ]]; then seeds=(0 1 2); fi
+    for seed in "${seeds[@]}"; do
+      test_dir="$ROOT/test/budget${budget}/seed${seed}"
+      for objective in bt weighted-bt ordinal; do
+        python scripts/evaluate_lora_run.py \
+          --run-dir "$ROOT/budget${budget}_${objective}_lr0.0003_seed${seed}" \
+          --data-dir "$DATA" --output "$test_dir/$objective/metrics.json"
+      done
+      ln -s "test/budget${budget}/seed${seed}" \
+        "$ROOT/test_budget${budget}_lr3e-4_seed${seed}"
+    done
+  done
+)
 ```
 
-This sequential search keeps budget 4000, loss alpha 0, and seed 0 fixed, and
-uses **validation only**. Each candidate starts from the same base checkpoint
-and trains for two epochs, selecting the checkpoint with the highest validation pairwise accuracy over
-both epochs. No candidate runs test inference or RewardBench. After all stages,
-the validation winner is locked in `selection_locked.json` and evaluated once
-on held-out HelpSteer2 test; results are in `selected_test.json`. Test results
-cannot change the winner. This is a staged
-single-seed development search rather than a full factorial comparison:
+Each evaluation writes `metrics.json` and `selected_test_predictions.jsonl`.
+The symbolic links expose the same predictions in the directory layout used
+by the strength analysis.
 
-1. Current q/v rank-8 adapters, 1024 tokens: learning rates 3e-5, 1e-4, 3e-4.
-2. At the selected learning rate, add k/o attention and gate/up/down MLP adapters.
-3. At the best settings so far, compare rank 16 (LoRA alpha remains twice rank).
-4. At the best settings so far, compare a 2048-token limit with microbatch 2.
-
-All candidates use effective batch 16 comparisons, dropout .05, weight decay
-.01, and validation every 50 optimizer steps. Both epochs' best validation accuracies are
-reported to show whether the extra epoch helps. This search does not isolate
-all hyperparameter interactions or guarantee the best possible configuration.
-
-Results are under `data/runs/lora_improvements_accuracy/`: `protocol.json` records the
-prespecified search; `summary.json` records completed candidates and the current
-validation winner. Each candidate has console/progress logs, an adapter/head,
-metrics, and a `last.pt` optimizer/RNG checkpoint. Relaunch the runner to skip
-completed candidates and resume incomplete ones. Resume rejects changed data
-or settings. Only load checkpoints created locally by this project. The old test
-results have already informed model development, so the overall comparison is
-exploratory even though this search itself uses validation exclusively.
-
-Expect several hours on an RTX 3050 8GB. Existing pilot outputs are preserved.
-
-## LoRA objective comparison
-
-Install `requirements-experiments.txt` into the CUDA-enabled environment. The
-validation-only comparison uses Qwen3-0.6B, native chat, response-preserving
-2,048-token inputs, broad rank-8 adapters, LoRA alpha 16, dropout 0.05, AdamW
-weight decay 0.01, a constant learning rate, and effective batch size 16
-(microbatch two comparisons). Its 12 cells cross standard BT, strength-weighted
-BT (alpha 1, weights normalized over the training subset), and symmetric
-cumulative ordinal logit at fixed learning rate 3e-4, budgets 500/4000, and
-seeds 0/1. Subsets are nested within a seed; validation and test partitions stay
-fixed. Test inference is disabled throughout this comparison.
-
-```powershell
-.\.venv\Scripts\python.exe scripts/run_objective_comparison.py --prepare-only
-.\.venv\Scripts\python.exe scripts/run_objective_comparison.py
+```bash
+python scripts/bootstrap_test_comparison.py --root "$ROOT"
+python scripts/analyze_test_by_strength.py --root "$ROOT" \
+  --output "$ROOT/strength_analysis.json"
 ```
 
-The runner trains cells sequentially. Rerun the same command to resume saved
-optimizer checkpoints and reuse completed cells.
+Report held-out accuracy and gaps versus BT in percentage points. The paired
+bootstrap resamples test prompts jointly across matched checkpoints. At 500
+pairs it also shares the prompt draws across seeds when estimating the mean
+gap. The interval measures test-prompt uncertainty for the trained checkpoints.
+Use the individual seed gaps to show variation across training runs.
 
-User-requested hard epoch ceilings are 10 at 500 pairs (320 updates) and 2 at
-4000 pairs (500 updates). Validation runs every 16/50 updates respectively.
-Automatic epoch extensions are disabled. Late validation improvement is still
-reported as a diagnostic. The active run resumes its optimizer and RNG state;
-`--resume --revise-epochs` permits changing only its epoch ceiling and rejects
-ceilings below the number of updates already completed.
+## Repository layout
 
-Checkpoints use maximum validation pairwise accuracy, with the earliest exact
-tie. Results are summarized over both seeds separately for each objective and
-budget; learning-rate selection is disabled. Pairwise NLL,
-each objective's validation loss, and training loss are reported as diagnostics.
-Objective loss scales differ between methods and should not be compared directly.
+| Path | Purpose |
+|---|---|
+| `scripts/preprocess_helpsteer2.py`, `reward_data.py`, `reward_inputs.py` | Generate splits and subsets, validate pair data, and format model inputs. |
+| `scripts/train_lora_bt.py` | Train a single objective, budget, and seed. |
+| `scripts/run_*.py`, `scripts/plot_objective_comparison.py` | Run preset experiments and plot validation curves. |
+| `scripts/evaluate_lora_run.py` | Score a saved adapter and export per-pair test predictions. |
+| `scripts/bootstrap_test_comparison.py`, `scripts/analyze_test_by_strength.py` | Analyze overall and strength-specific accuracy gaps. |
+| `tests/` | Unit tests. Run with `python -m unittest discover -s tests -v`. |
+| `data/processed/`, `data/models/`, `data/runs/` | Generated splits, downloaded weights, and experiment outputs. Create these locally. |
 
-Outputs live under `data/runs/objective_lr_comparison/`: the immutable
-`protocol.json`, current `summary.json`, individual run directories,
-live `curves_budget500.png` / `curves_budget4000.png` (also PDF), and
-`validation_results.csv`. The final summary recommends a common epoch allowance
-per budget from the latest selected epoch across cells, plus two epochs of grace
-at 500 pairs or one at 4000, bounded by the observed allowance. This is an
-exploratory two-seed comparison, not a guarantee of convergence or test gains.
+## Runtime and computational requirements
 
-To regenerate plots while training or after completion:
-
-```powershell
-.\.venv\Scripts\python.exe scripts/plot_objective_comparison.py
-```
-
-### Ordinal threshold initialization follow-up
-
-`run_ordinal_frequency.py` runs four new ordinal models (budgets 500/4000,
-seeds 0/1) with the same 3e-4 learning rate, 10/2 epoch caps, LoRA setup,
-preprocessing, validation cadence and accuracy-based checkpoint selection.
-Only threshold initialization changes. Each run computes symmetric logistic
-quantiles from its own training-subset strength frequencies; validation labels
-are excluded from initialization. Half-count smoothing is applied only if a
-strength category is absent. The zero central threshold stays fixed, and the
-two positive gaps remain trainable at the original learning rate.
-
-```powershell
-.\.venv\Scripts\python.exe scripts/run_ordinal_frequency.py --prepare-only
-.\.venv\Scripts\python.exe scripts/run_ordinal_frequency.py
-```
-
-New models, initialization metadata, live curves and comparisons with the
-original ordinal models are saved under `data/runs/ordinal_frequency_initialization/`.
-The earlier comparison artifacts remain intact. Test inference is disabled.
+- **Training and test inference** use one CUDA GPU. A 24 GB-class GPU, such
+  as the A10G in SageMaker `ml.g5.2xlarge`, is a starting point for 4B LoRA.
+  Confirm memory with the smoke test before increasing the microbatch.
+  [AWS GPU instance specs](https://aws.amazon.com/ec2/instance-types/accelerated-computing/)
+- **Reference training times** from the logged 4B seed-0 runs were about
+  **2.8 GPU hours per trial** at 500 pairs and **3.4–3.5 hours per trial**
+  at 2,000 or 4,000 pairs. At that throughput, the 15-trial grid is roughly
+  **46 GPU hours**, plus test inference and setup. Token lengths, hardware,
+  and microbatch size affect throughput. The commands above were not timed
+  end to end.
+- **Storage** needs to cover about 8 GB for the 4B checkpoint, plus the Python
+  environment, processed data, and saved adapters and optimizer checkpoints.
+- **Preprocessing and bootstrap** can run on CPU. Bootstrap starts from saved
+  predictions and does not rerun inference.
