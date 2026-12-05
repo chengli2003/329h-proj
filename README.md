@@ -6,6 +6,37 @@ The primary comparison uses 500 training pairs and seeds 0, 1, and 2. The
 2,000- and 4,000-pair comparisons use seed 0. All runs share the same held-out
 HelpSteer2 test pairs.
 
+## Quickstart
+
+Install the experiment dependencies in [environment setup](#1-set-up-the-environment),
+then run this from the repo root on a CUDA GPU:
+
+```bash
+bash scripts/quickstart.sh
+```
+
+This generates a tiny synthetic preference dataset and trains Qwen3-0.6B for
+one epoch on the same 32 pairs with each of the three objectives. It evaluates
+the selected adapters on synthetic held-out pairs and writes a learning curve
+and strength-stratified bootstrap report under `data/runs/quickstart/`.
+It exercises the workflow with three short trials. Its scores are for a
+synthetic dataset. The first run downloads the 0.6B checkpoint unless `MODEL`
+points to an existing local copy. Set `ROOT` to a fresh path to run it again.
+
+## Precomputed results
+
+Read these archived aggregate reports without a GPU or model download:
+
+| File | Contents |
+|---|---|
+| [Seed-0 validation results](results/helpsteer2_seed0_validation.json) | Validation-selected accuracy, loss, and training times for the nine original trials at `3e-4`, covering all three objectives and budgets. |
+| [Strength-stratified test results](results/helpsteer2_strength_analysis.json) | Held-out accuracy, matched gaps, and prompt-bootstrap intervals by preference strength. The 500-pair comparison includes three seeds. The 2,000- and 4,000-pair comparisons each include seed 0. |
+
+These reports came from the completed Qwen3-4B experiments. The validation
+export omits machine-specific run paths. The strength report is the original
+aggregate export. The archived files contain summary statistics. To regenerate
+checkpoint predictions or bootstrap draws, use the full reproduction workflow.
+
 ## Reproduce the full comparison
 
 After installing the environment below, run this from the repository root with
