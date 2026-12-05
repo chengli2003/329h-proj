@@ -160,13 +160,7 @@ the policy, preprocessing version, template hash, and prompt/response token-loss
 counts. `evaluate_lora_run.py` automatically restores preprocessing from the
 saved training metadata, with a legacy fallback for existing models.
 
-Run the CPU-only audit (training budget 4000, seed 0, and validation; no test):
-
-```bash
-./.venv/Scripts/python.exe scripts/audit_reward_inputs.py
-```
-
-Results: `data/diagnostics/chat_truncation_audit.json`. The audit includes naïve
+The CPU-only audit results were saved to `data/diagnostics/chat_truncation_audit.json`. The audit includes naïve
 right-truncated chat as a **reference only**, not a supported training policy.
 At 1024 tokens, the native-chat reference loses 89,359 response-content tokens
 and makes 11 training pairs identical. `preserve-response` loses 20,208 response
@@ -492,13 +486,11 @@ fixed. Test inference is disabled throughout this comparison.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/run_objective_comparison.py --prepare-only
-.\.venv\Scripts\python.exe scripts/launch_objective_comparison.py
+.\.venv\Scripts\python.exe scripts/run_objective_comparison.py
 ```
 
-The Windows launcher runs one hidden, independent coordinator, which trains
-cells sequentially and resumes optimizer checkpoints after interruption. Do not
-launch another GPU training job concurrently. Relaunch the same launcher to
-resume a stopped comparison; completed cells are reused.
+The runner trains cells sequentially. Rerun the same command to resume saved
+optimizer checkpoints and reuse completed cells.
 
 User-requested hard epoch ceilings are 10 at 500 pairs (320 updates) and 2 at
 4000 pairs (500 updates). Validation runs every 16/50 updates respectively.
@@ -514,7 +506,7 @@ each objective's validation loss, and training loss are reported as diagnostics.
 Objective loss scales differ between methods and should not be compared directly.
 
 Outputs live under `data/runs/objective_lr_comparison/`: the immutable
-`protocol.json`, current `summary.json`, `runner.log`, individual run directories,
+`protocol.json`, current `summary.json`, individual run directories,
 live `curves_budget500.png` / `curves_budget4000.png` (also PDF), and
 `validation_results.csv`. The final summary recommends a common epoch allowance
 per budget from the latest selected epoch across cells, plus two epochs of grace
@@ -529,7 +521,7 @@ To regenerate plots while training or after completion:
 
 ### Ordinal threshold initialization follow-up
 
-`launch_ordinal_frequency.py` runs four new ordinal models (budgets 500/4000,
+`run_ordinal_frequency.py` runs four new ordinal models (budgets 500/4000,
 seeds 0/1) with the same 3e-4 learning rate, 10/2 epoch caps, LoRA setup,
 preprocessing, validation cadence and accuracy-based checkpoint selection.
 Only threshold initialization changes. Each run computes symmetric logistic
@@ -540,7 +532,7 @@ two positive gaps remain trainable at the original learning rate.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/run_ordinal_frequency.py --prepare-only
-.\.venv\Scripts\python.exe scripts/launch_ordinal_frequency.py
+.\.venv\Scripts\python.exe scripts/run_ordinal_frequency.py
 ```
 
 New models, initialization metadata, live curves and comparisons with the
@@ -549,7 +541,7 @@ The earlier comparison artifacts remain intact. Test inference is disabled.
 
 ### Focused lower-learning-rate BT comparison
 
-`launch_low_lr_500.py` starts four fresh 500-pair runs at 1e-4: standard BT and
+`run_low_lr_500.py` starts four fresh 500-pair runs at 1e-4: standard BT and
 weighted BT (alpha 1), each with seeds 0 and 1. Other settings match the existing
 3e-4 runs, including the hard 10-epoch ceiling, native chat, 2048-token
 response-preserving truncation, broad rank-8 LoRA, effective batch 16, and
@@ -557,7 +549,7 @@ validation every 16 updates. No model continues from a 3e-4 checkpoint.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/run_low_lr_500.py --prepare-only
-.\.venv\Scripts\python.exe scripts/launch_low_lr_500.py
+.\.venv\Scripts\python.exe scripts/run_low_lr_500.py
 ```
 
 Outputs under `data/runs/low_lr_500_comparison/` include `summary.json`,
@@ -568,7 +560,7 @@ flags for checkpoints selected at the epoch cap. Test inference is disabled.
 
 ### Completed-budget, three-seed BT grid and test evaluation
 
-`launch_full_bt_grid.py` runs standard BT versus weighted BT (alpha 1) at a fixed
+`run_full_bt_grid.py` runs standard BT versus weighted BT (alpha 1) at a fixed
 3e-4 learning rate for budgets 500/1000/2000/4000 and seeds 0/1/2. Ordinal models
 are excluded. Hard epoch ceilings are 10/5/3/2; validation runs every 16/32/50/50
 updates respectively. The other training settings match the prior chat-format,
@@ -587,12 +579,12 @@ settings, checkpoint selection, or the queue.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/run_full_bt_grid.py --prepare-only
-.\.venv\Scripts\python.exe scripts/launch_full_bt_grid.py
+.\.venv\Scripts\python.exe scripts/run_full_bt_grid.py
 ```
 
 All new artifacts live under `data/runs/full_bt_grid_3e4/`: `protocol.json`,
 `summary.json`, validation/training curves, `runs/` for newly trained models,
 and `evaluations/` for each checkpoint's test report and predictions. Existing
-models and earlier experimental results remain intact. Relaunch the launcher
+models and earlier experimental results remain intact. Rerun the same command
 after interruption to resume saved training checkpoints and skip verified
 completed evaluations.
