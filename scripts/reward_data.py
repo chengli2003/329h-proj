@@ -17,6 +17,7 @@ def format_input(prompt: str, response: str) -> str:
 
 
 def load_rows(path: Path) -> list[dict[str, Any]]:
+    """Read JSONL objects and report malformed records with their line numbers."""
     rows = []
     with path.open(encoding="utf-8") as handle:
         for number, line in enumerate(handle, 1):

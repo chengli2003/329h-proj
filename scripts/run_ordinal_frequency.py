@@ -16,15 +16,18 @@ BASELINE = Path('data/runs/objective_lr_comparison')
 
 
 def configurations():
+    """Enumerate the trial configurations for this experiment."""
     return [dict(budget=b, seed=s, objective='ordinal', learning_rate=3e-4)
             for b in (500, 4000) for s in (0, 1)]
 
 
 def selected(report):
+    """Retrieve the validation-selected checkpoint information for a completed trial."""
     return next(h for h in report['validation_history'] if h['step'] == report['selected_step'])
 
 
 def summarize(status, active=None, failure=None):
+    """Write or return the experiment metrics used for reporting."""
     trials = []
     for c in configurations():
         name = trial_name(c['budget'], c['objective'], c['learning_rate'], c['seed'])
@@ -52,6 +55,7 @@ def summarize(status, active=None, failure=None):
 
 
 def plot():
+    """Export learning curves for available runs and their selected validation metrics."""
     import os
     cache = ROOT.resolve() / 'plot_cache'
     cache.mkdir(exist_ok=True)
@@ -90,6 +94,7 @@ def plot():
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()

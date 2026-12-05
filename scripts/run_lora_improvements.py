@@ -17,6 +17,7 @@ def best_trial(trials):
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root', type=Path, default=DEFAULT_ROOT)
     args = p.parse_args()

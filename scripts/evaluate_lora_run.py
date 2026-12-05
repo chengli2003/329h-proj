@@ -7,7 +7,7 @@ from pathlib import Path
 
 import torch
 from peft import PeftModel
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
+from transformers import AutoModelForSequenceClassification, AutoTokenizer, set_seed
 
 from reward_data import load_rows
 from train_lora_bt import encode_rows, evaluate, ordinal_metrics, summarize
@@ -15,6 +15,7 @@ from reward_inputs import template_hash
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--run-dir', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
@@ -28,6 +29,8 @@ def main():
     expected = {Path(k).name: v for k, v in report['source_sha256'].items()}
     if hashlib.sha256(test_path.read_bytes()).hexdigest() != expected['test.jsonl']:
         raise ValueError('Test data changed since training')
+    # Transformers can initialize a temporary classification head before PEFT restores it.
+    set_seed(report.get('seed', 0))
     dtype = torch.bfloat16 if report['dtype'] == 'torch.bfloat16' else torch.float16
     tokenizer = AutoTokenizer.from_pretrained(args.run_dir / 'best_adapter', local_files_only=True)
     if report.get('chat_template_sha256') and template_hash(tokenizer) != report['chat_template_sha256']:

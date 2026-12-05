@@ -10,16 +10,19 @@ import statistics
 
 
 def digest(path):
+    """Compute a stable SHA-256 identifier for the supplied input."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def write_json(path, value):
+    """Write a JSON artifact for later analysis or resumption."""
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
     temporary.replace(path)
 
 
 def paired_cases(rows, bt, weighted):
+    """Align baseline and candidate scores on each comparison before counting outcomes."""
     ids = [r['pair_id'] for r in rows]
     if len(set(ids)) != len(ids):
         raise ValueError('Duplicate validation pair IDs')
@@ -38,6 +41,7 @@ def paired_cases(rows, bt, weighted):
 
 
 def describe(cases):
+    """Summarize counts and accuracy changes for the selected comparison cases."""
     counts = Counter(c['outcome'] for c in cases)
     n = len(cases)
     bt = sum(c['bt_correct'] for c in cases)
@@ -53,6 +57,7 @@ def describe(cases):
 
 
 def predict(run, rows, validation_path, cache):
+    """Score one saved reward adapter and retain pair-level margins."""
     import torch
     from peft import PeftModel
     from transformers import AutoModelForSequenceClassification, AutoTokenizer, set_seed
@@ -100,6 +105,7 @@ def predict(run, rows, validation_path, cache):
 
 
 def build_report(rows, results, output):
+    """Assemble the weighted-BT diagnostics across matched trials."""
     by_id = {r['pair_id']: r for r in rows}
     comparisons, all_cases = [], []
     for budget in (500, 4000):
@@ -149,6 +155,7 @@ def build_report(rows, results, output):
 
 
 def render_html(summary, changes, path):
+    """Render the diagnostic summary and examples as an HTML report."""
     e = html.escape
     body = ['<!doctype html><meta charset="utf-8"><title>Weighted BT validation analysis</title>',
             '<style>body{font:16px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#182433}table{border-collapse:collapse;width:100%;margin:20px 0}th,td{padding:9px;border-bottom:1px solid #ddd;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6f8;padding:14px}summary{cursor:pointer;padding:12px}details{border:1px solid #ddd;margin:10px 0}select{padding:8px;margin-right:12px}.fix{border-left:5px solid #23855c}.break{border-left:5px solid #b54b41}</style>',
@@ -171,6 +178,7 @@ def render_html(summary, changes, path):
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path('data/runs/objective_lr_comparison'))
     parser.add_argument('--output', type=Path, default=Path('data/diagnostics/weighted_bt_validation_analysis'))

@@ -15,6 +15,7 @@ PREDICTIONS = 'selected_test_predictions.jsonl'
 
 
 def load_predictions(path):
+    """Index saved correctness flags by pair ID and validate the strength labels."""
     rows = {}
     with path.open(encoding='utf-8') as source:
         for line in source:
@@ -32,6 +33,7 @@ def load_predictions(path):
 
 def analyze(trials, strength, resamples, rng):
     # Every column contains the predictions of one matched training seed.
+    """Estimate the mean matched accuracy gap within one preference strength."""
     pairs = defaultdict(list)
     bt_correct, candidate_correct = [], []
     for pair_id, (prompt, magnitude, _) in next(iter(trials.values()))[0].items():
@@ -75,6 +77,7 @@ def analyze(trials, strength, resamples, rng):
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True,
                         help='Parent of test_budget*_lr*_seed* directories')

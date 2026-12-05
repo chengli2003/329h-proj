@@ -20,16 +20,19 @@ INITIAL_EPOCHS = {500: 10}
 
 
 def write_json(path, value):
+    """Write a JSON artifact for later analysis or resumption."""
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
     temporary.replace(path)
 
 
 def trial_name(budget, objective, lr, seed):
+    """Build the output directory name for one budget, objective, rate, and seed."""
     return f'budget{budget}_{objective}_lr{lr:g}_seed{seed}'
 
 
 def configurations(budget):
+    """Enumerate the trial configurations for this experiment."""
     return [dict(budget=budget, objective=o, learning_rate=lr, seed=s)
             for o in OBJECTIVES for lr in LEARNING_RATES for s in SEEDS]
 
@@ -57,6 +60,7 @@ def curve_diagnostic(report):
 
 
 def build_command(config, epochs, folder, model=DEFAULT_MODEL):
+    """Construct the trainer command and request resume when a checkpoint exists."""
     command = [sys.executable, '-u', 'scripts/train_lora_bt.py',
                '--budget', str(config['budget']), '--seed', str(config['seed']),
                '--objective', config['objective'], '--learning-rate', str(config['learning_rate']),
@@ -74,6 +78,7 @@ def build_command(config, epochs, folder, model=DEFAULT_MODEL):
 
 
 def aggregate(trials):
+    """Combine trial statistics for matched seeds within each budget and objective."""
     groups = []
     for budget in INITIAL_EPOCHS:
         for objective in OBJECTIVES:
@@ -98,6 +103,7 @@ def aggregate(trials):
 
 
 def summarize(root, status, active=None, failure=None):
+    """Write or return the experiment metrics used for reporting."""
     trials = []
     for budget in INITIAL_EPOCHS:
         for config in configurations(budget):
@@ -136,6 +142,7 @@ def summarize(root, status, active=None, failure=None):
 
 
 def prepare(root, model):
+    """Validate splits and record a protocol fingerprint before launching training."""
     from reward_data import load_rows, validate_splits
     data = Path('data/processed/helpsteer2')
     partitions = {n: load_rows(data / f'{n}.jsonl') for n in ('train', 'validation', 'test')}
@@ -180,6 +187,7 @@ def prepare(root, model):
 
 
 def run_trial(root, config, epochs, model):
+    """Run or resume one trial and refresh progress artifacts during training."""
     name = trial_name(config['budget'], config['objective'], config['learning_rate'], config['seed'])
     folder = root / name
     folder.mkdir(exist_ok=True)
@@ -235,6 +243,7 @@ def run_trial(root, config, epochs, model):
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=DEFAULT_ROOT)
     parser.add_argument('--model', type=Path, default=DEFAULT_MODEL,

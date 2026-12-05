@@ -6,13 +6,34 @@ The primary comparison uses 500 training pairs and seeds 0, 1, and 2. The
 2,000- and 4,000-pair comparisons use seed 0. All runs share the same held-out
 HelpSteer2 test pairs.
 
+## Reproduce the full comparison
+
+After installing the environment below, run this from the repository root with
+a fresh output directory. The script generates or reuses inputs, trains the
+15 trials, scores the validation-selected adapters, and produces the figures
+and comparison reports.
+
+```bash
+bash scripts/reproduce_results.sh
+```
+
+Set environment variables to reuse inputs or match a recorded run without
+editing the script. For example, set `SOURCE_JSONL` for an archived annotation
+file, `MODEL_REVISION` for an exact Hugging Face commit, or `DATA`, `MODEL`,
+and `ROOT` for alternate paths. `MICROBATCH` and `ORDINAL_INITIALIZATION`
+default to 1 and `train-frequency` respectively. The script saves its
+resolved package versions to `environment.txt`. The manual steps below
+let you run or inspect each stage independently.
+
 ## 1. Set up the environment
 
 The commands below use Bash on Linux or a SageMaker Studio GPU terminal.
 Use Python 3.12 and a CUDA-enabled PyTorch build compatible with your NVIDIA
 driver. On a machine without CUDA PyTorch, use the
 [PyTorch installation selector](https://pytorch.org/get-started/locally/)
-to install it into the virtual environment before installing project dependencies.
+to select the CUDA build of **PyTorch 2.14.1** and install it into the virtual
+environment before installing project dependencies. The requirement accepts the
+CUDA build suffix (for example `2.14.1+cu126`).
 
 ```bash
 git clone https://github.com/chengli2003/329h-proj.git
@@ -187,3 +208,18 @@ Use the individual seed gaps to show variation across training runs.
   environment, processed data, and saved adapters and optimizer checkpoints.
 - **Preprocessing and bootstrap** can run on CPU. Bootstrap starts from saved
   predictions and does not rerun inference.
+
+## Paper results and figure sources
+
+| Result or figure | Producing script | Output under the run root |
+|---|---|---|
+| Training and validation learning curves by budget | `plot_objective_comparison.py --root "$ROOT"` | `curves_budget*.pdf`, `curves_budget*.png`, `validation_results.csv` |
+| Held-out objective accuracy by budget and seed | `evaluate_lora_run.py` | `test/budget*/seed*/*/metrics.json` |
+| Overall gaps and paired confidence intervals | `bootstrap_test_comparison.py --root "$ROOT"` | Console report, saved as `overall_bootstrap.txt` by the reproduction script |
+| Strength-stratified accuracy and confidence intervals | `analyze_test_by_strength.py --root "$ROOT" --output "$ROOT/strength_analysis.json"` | `strength_analysis.json` |
+
+Data splitting uses seed 329, training uses the seed in each trial directory,
+and both prompt bootstrap scripts use seed 42 by default. Training seeds
+Python, NumPy, and PyTorch before model construction. Checkpoint evaluation
+uses the saved training seed before loading the model. GPU kernels, hardware,
+and CUDA versions can still affect numerical reproducibility.

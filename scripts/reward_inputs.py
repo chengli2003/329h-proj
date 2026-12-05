@@ -7,6 +7,7 @@ from reward_data import format_input
 
 def settings(input_format='plain', truncation_policy=None, min_prompt_tokens=64,
              min_response_tokens=32, prompt_retention='head-tail', response_retention='head'):
+    """Return the effective input formatting and truncation settings."""
     policy = truncation_policy or ('right' if input_format == 'plain' else 'preserve-response')
     if input_format not in ('plain', 'qwen-chat'):
         raise ValueError('Unknown input format')
@@ -22,10 +23,12 @@ def settings(input_format='plain', truncation_policy=None, min_prompt_tokens=64,
 
 
 def template_hash(tokenizer):
+    """Fingerprint the tokenizer chat template for checkpoint compatibility."""
     return hashlib.sha256((tokenizer.chat_template or '').encode('utf-8')).hexdigest()
 
 
 def retained_indices(size, count, mode):
+    """Select which token indices survive the requested retention policy."""
     count = max(0, min(size, count))
     if count == 0:
         return set()
@@ -90,6 +93,7 @@ def chat_profile(tokenizer, prompt, response):
 
 
 def truncate_pair(profiles, max_length, config):
+    """Apply a shared prompt budget while retaining both candidate responses."""
     if config['truncation_policy'] == 'none':
         longest = max(len(p['ids']) for p in profiles)
         if longest > max_length:
@@ -135,6 +139,7 @@ def truncate_pair(profiles, max_length, config):
 
 
 def encode_reward_pairs(rows, tokenizer, max_length, **kwargs):
+    """Format and tokenize both candidates using the same pair-level policy."""
     config = settings(**kwargs)
     if max_length < 2:
         raise ValueError('max_length must be at least 2')

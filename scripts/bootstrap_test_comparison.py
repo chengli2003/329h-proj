@@ -250,6 +250,7 @@ def report_single_seed(root: Path, budget: int) -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    """Parse command-line options and run the workflow."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--root", type=Path, required=True,

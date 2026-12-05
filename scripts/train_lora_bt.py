@@ -25,17 +25,20 @@ TARGETS = {'qv': ['q_proj', 'v_proj'],
 
 
 def epoch_orders(size, epochs, seed=0):
+    """Generate repeatable training permutations from a local NumPy generator."""
     rng = np.random.default_rng(seed)
     return [rng.permutation(size) for _ in range(epochs)]
 
 
 def atomic_torch_save(value, path):
+    """Publish a complete checkpoint by replacing the previous file atomically."""
     temporary = path.with_suffix('.tmp')
     torch.save(value, temporary)
     os.replace(temporary, path)
 
 
 def trainable_state(model):
+    """Copy the trainable tensors to CPU for adapter checkpointing."""
     return {n: v.detach().cpu().clone() for n, v in model.named_parameters() if v.requires_grad}
 
 
@@ -54,15 +57,18 @@ def check_resume_fingerprint(saved, current, extend_epochs=False, revise_epochs=
 
 
 def encode_rows(rows, tokenizer, max_length, **preprocessing):
+    """Encode each comparison with the saved reward-input policy."""
     return encode_reward_pairs(rows, tokenizer, max_length, **preprocessing)
 
 
 def batch_inputs(pairs, tokenizer, device):
+    """Pad the chosen and rejected sequences for one comparison microbatch."""
     ids = [seq for pair in pairs for seq in pair]
     return tokenizer.pad({'input_ids': ids}, padding=True, return_tensors='pt').to(device)
 
 
 def pair_margins(logits):
+    """Subtract rejected scores from chosen scores in paired order."""
     rewards = logits.float().reshape(-1, 2)
     return rewards[:, 0] - rewards[:, 1]
 
@@ -104,6 +110,7 @@ def frequency_ordinal_initialization(magnitudes):
 
 
 def ordinal_metrics(margins, rows, gaps):
+    """Summarize ordinal predictions against signed preference-strength labels."""
     strengths = torch.tensor([r['preference_strength'] for r in rows])
     signed_margins = torch.tensor(margins, dtype=torch.float64) * strengths.sign()
     targets = strengths + 3 - (strengths > 0).long()
@@ -115,6 +122,7 @@ def ordinal_metrics(margins, rows, gaps):
 
 
 def objective_loss(margins, magnitudes, objective, weights=None, raw_gaps=None):
+    """Compute the configured pairwise or ordinal training loss."""
     if objective == 'ordinal':
         gaps = F.softplus(raw_gaps) + 1e-4
         log_probs = ordinal_log_probs(margins, gaps)
@@ -126,6 +134,7 @@ def objective_loss(margins, magnitudes, objective, weights=None, raw_gaps=None):
 
 
 def summarize(margins):
+    """Compute strict pairwise accuracy, logistic NLL, and the score-tie count."""
     if len(margins) == 0:
         return {'pairs': 0, 'accuracy': None, 'nll': None, 'score_ties': 0}
     m = torch.tensor(margins, dtype=torch.float64)
@@ -135,6 +144,7 @@ def summarize(margins):
 
 @torch.inference_mode()
 def evaluate(model, pairs, tokenizer, dtype, microbatch=4):
+    """Score comparison margins without gradients and summarize pairwise performance."""
     model.eval()
     margins = []
     for i in range(0, len(pairs), microbatch):
@@ -145,6 +155,7 @@ def evaluate(model, pairs, tokenizer, dtype, microbatch=4):
 
 
 def main():
+    """Parse command-line options and run the workflow."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--data-dir', type=Path, default=Path('data/processed/helpsteer2'))
     p.add_argument('--model', default='data/models/Qwen3-0.6B')
@@ -209,6 +220,7 @@ def main():
         raise RuntimeError('Completed run already exists. Choose another output-dir intentionally to rerun.')
     if (args.output_dir / 'progress.jsonl').exists() and not args.resume and not args.smoke_pairs:
         raise RuntimeError('Interrupted output exists; use --resume or choose a new output directory')
+    # Seed model/head initialization and dropout before loading the backbone.
     set_seed(args.seed)
     def log_event(event):
         with (args.output_dir / 'progress.jsonl').open('a', encoding='utf-8') as handle:

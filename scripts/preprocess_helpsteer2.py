@@ -25,6 +25,7 @@ def norm(text: str) -> str:
 
 
 def digest(*parts: str) -> str:
+    """Compute a stable SHA-256 identifier for the supplied input."""
     data = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
@@ -147,6 +148,7 @@ def split_rows(rows: list[dict[str, Any]], test_fraction: float, seed: int):
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Write one JSON object per line in the supplied order."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for row in rows:
@@ -197,6 +199,7 @@ def build(source: list[dict[str, Any]], out_dir: Path, test_fraction: float,
 
 
 def main() -> None:
+    """Parse command-line options and run the workflow."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--input-jsonl", type=Path, help="Offline source .jsonl or .jsonl.gz (optional)")
     p.add_argument("--out-dir", type=Path, default=Path("data/processed/helpsteer2"))
