@@ -9,7 +9,7 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-from embed_helpsteer2 import load_rows
+from reward_data import load_rows
 from train_lora_bt import encode_rows, evaluate, ordinal_metrics, summarize
 from reward_inputs import template_hash
 

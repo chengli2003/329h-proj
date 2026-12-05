@@ -17,9 +17,8 @@ import torch.nn.functional as F
 from peft import LoraConfig, TaskType, get_peft_model
 from transformers import AutoModelForSequenceClassification, AutoTokenizer, set_seed
 
-from embed_helpsteer2 import INPUT_TEMPLATE, load_rows
+from reward_data import INPUT_TEMPLATE, load_rows, validate_splits
 from reward_inputs import encode_reward_pairs, settings as input_settings, template_hash
-from train_bt import validate_splits
 
 TARGETS = {'qv': ['q_proj', 'v_proj'],
            'broad': ['q_proj', 'k_proj', 'v_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj']}

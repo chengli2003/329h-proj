@@ -1,2 +1,0 @@
--r requirements-embeddings.txt
-scipy>=1.10,<2

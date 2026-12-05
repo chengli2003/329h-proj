@@ -62,8 +62,7 @@ def verify_report(report, config, data_hashes):
 
 
 def prepare():
-    from embed_helpsteer2 import load_rows
-    from train_bt import validate_splits
+    from reward_data import load_rows, validate_splits
     ROOT.mkdir(parents=True, exist_ok=True)
     data = Path('data/processed/helpsteer2')
     partitions = {s: load_rows(data / f'{s}.jsonl') for s in ('train','validation','test')}

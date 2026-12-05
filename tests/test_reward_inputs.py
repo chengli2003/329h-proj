@@ -105,7 +105,7 @@ class TestQwenTokenizer(unittest.TestCase):
                                 input_format='qwen-chat', truncation_policy='none')
 
     def test_plain_compatibility(self):
-        from embed_helpsteer2 import format_input
+        from reward_data import format_input
         t = self.tokenizer
         row = {'prompt':'Question', 'chosen':'First answer.', 'rejected':'Second answer.'}
         pair, stats = encode_reward_pairs([row], t, 8)

@@ -2,7 +2,7 @@
 import hashlib
 from collections import Counter
 
-from embed_helpsteer2 import format_input
+from reward_data import format_input
 
 
 def settings(input_format='plain', truncation_policy=None, min_prompt_tokens=64,

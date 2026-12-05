@@ -35,7 +35,7 @@ You can supply your own JSONL file containing the five required source fields:
 python scripts/preprocess_helpsteer2.py --input-jsonl path/to/preference.jsonl --out-dir data/processed/offline --budgets 5 10 --seeds 0
 ```
 
-Preprocessing, frozen embedding generation, and a standard linear BT training run are provided.
+The repository provides preprocessing, LoRA reward-model training, and evaluation.
 The included tests use synthetic data and do not download the real dataset.
 
 ## Source and label conventions
@@ -98,11 +98,10 @@ partition sizes, strength distribution, seeds, and actual budget sizes.
 
 ## Next steps
 
-1. Cache frozen embeddings of `(prompt, chosen)` and `(prompt, rejected)` once.
-2. Fit standard BT (`alpha=0`) and scaled BT (`alpha=1`) plus the alpha ablations.
-3. Tune hyperparameters only on official HelpSteer2 validation.
-4. Evaluate once on fixed in-domain test and independently on RewardBench.
-5. Audit exact and near-duplicate prompts against RewardBench when obtaining it.
+1. Train LoRA reward models with standard BT, weighted BT, or the ordinal objective.
+2. Tune hyperparameters only on official HelpSteer2 validation.
+3. Evaluate once on fixed in-domain test and independently on RewardBench.
+4. Audit exact and near-duplicate prompts against RewardBench when obtaining it.
 
 Code authored for this starter, not copied from third-party implementation.
 
@@ -276,201 +275,6 @@ results have already informed model development, so the overall comparison is
 exploratory even though this search itself uses validation exclusively.
 
 Expect several hours on an RTX 3050 8GB. Existing pilot outputs are preserved.
-
-## Frozen standard-BT command
-
-Use Python 3.12 and install `requirements-diagnostics.txt`. From Bash on Windows:
-
-```bash
-./.venv/Scripts/python.exe -m pip install -r requirements-diagnostics.txt
-./.venv/Scripts/python.exe scripts/train_bt.py
-```
-
-The defaults use corrected partitions in `data/processed/helpsteer2_validation_audit`
-and the existing Qwen cache at `data/embeddings/qwen3-0.6b`. All three partitions
-must have cached embeddings. If necessary, populate missing mappings first:
-
-```bash
-./.venv/Scripts/python.exe scripts/cache_embeddings.py --data-dir data/processed/helpsteer2_validation_audit
-```
-
-The training script loads exactly `subsets/seed_0/budget_4000.jsonl`; it never
-resamples. All comparisons have weight one (alpha=0). The reward is `E(x,y) @ w`
-with no intercept, because an intercept cancels in pairwise margins. The objective
-is `mean(softplus(-(E_chosen-E_rejected) @ w))) + lambda/2 * ||w||^2`.
-Optimization uses deterministic full-batch L-BFGS-B. Seed 0 identifies the fixed
-training subset rather than random optimizer initialization.
-
-The predefined L2 grid is `1e-6 1e-5 1e-4 1e-3 1e-2`. Choose the model with
-maximum **validation pairwise accuracy**, breaking exact ties toward stronger L2.
-The selected model is evaluated once on the fixed test set. Validation examples
-are never added to training. Test results do not affect model selection. Treat
-subsequent changes informed by test performance as exploratory.
-
-The script checks prompt separation, exact budget membership, and cached text
-hashes. Empty validation, stale/missing mappings, or optimizer failure stop the
-run. Outputs in `data/runs/bt_budget4000_seed0/` (overwritten on rerun):
-
-- `model.npz`: weight vector and metadata; load with `allow_pickle=False`.
-- `metrics.json`: all validation trials, selected L2, test accuracy/NLL and
-  strength strata, encoder settings, cache snapshot, and source-file hashes.
-- `test_predictions.jsonl`: pair and prompt IDs, reward margins, and correctness.
-
-Exact score ties count as incorrect. `--data-dir`, `--cache-dir`, `--output-dir`,
-`--budget`, `--seed`, and `--l2-grid` can override defaults. Preserve the same
-validation-selection procedure across the later experiment grid.
-
-## Frozen Qwen3 embeddings (no embedding cache)
-
-Install the optional embedding dependencies in your virtual environment:
-
-```bash
-python -m pip install -r requirements-embeddings.txt
-python scripts/embed_helpsteer2.py --input-jsonl data/processed/helpsteer2/subsets/seed_0/budget_250.jsonl --output data/embeddings/seed_0_budget_250.npz --batch-size 8
-```
-
-The first run downloads `Qwen/Qwen3-Embedding-0.6B` model weights through
-Hugging Face's normal model download mechanism. No computed-embedding cache is
-implemented: every invocation encodes all input candidates again, including
-duplicates, and overwrites the requested output. You can also supply any one
-processed train, validation, or test JSONL file.
-
-Each input is formatted as `Prompt:\n{prompt}\n\nResponse:\n{response}` with
-no retrieval instruction or preference labels. The encoder is frozen and runs
-in evaluation mode. Sentence Transformers uses the model's last-token pooling;
-the exported vectors are L2-normalized float32 arrays with 1,024 dimensions.
-`--batch-size` counts individual texts, not pairs. Reduce it if GPU memory is
-insufficient. `--device cpu` forces CPU execution; otherwise device selection is
-automatic. No Flash Attention installation is required.
-
-The default `--max-length 8192` includes both prompt and response. Longer inputs
-are truncated on the right, which can remove response content; choose this limit
-before experiments and use it consistently (maximum 32768). Use `--revision`
-with a model commit hash for reproducibility. Output metadata records the
-requested revision, resolved model commit, formatting, and encoding settings.
-
-Use the arrays directly for a separate linear reward head:
-
-```python
-import json
-import numpy as np
-
-with np.load("data/embeddings/seed_0_budget_250.npz", allow_pickle=False) as data:
-    pair_ids = data["pair_ids"]             # input row order
-    chosen = data["chosen"]                 # shape [number of pairs, 1024]
-    rejected = data["rejected"]
-    differences = chosen - rejected         # BT logit = differences @ w
-    metadata = json.loads(data["metadata"].item())
-```
-
-Strengths stay in the source JSONL and can be matched through `pair_ids`.
-Ties or missing/empty candidates raise an error; they are never silently dropped.
-For programmatic use, import `QwenEmbedder` and `embed_pairs` from
-`scripts/embed_helpsteer2.py`; results are returned in memory, with no file I/O.
-The offline embedding tests use a stand-in encoder and do not download weights:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-Model usage reference: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B
-
-## Persistent embedding cache
-
-### Pilot before the experiment grid
-
-`python scripts/check_linear_probe.py` (requires `requirements-diagnostics.txt`)
-runs an exploratory, training-only linear BT sanity check using cached vectors.
-It tests a 32-pair overfit, a prompt-disjoint training holdout, three L2 penalties,
-and a randomized-label control. It does not read the fixed test labels or evaluate
-RewardBench. Results go to `data/diagnostics/linear_probe.json`.
-
-An audit found that earlier preprocessing excluded official `val` rows, yielding
-an empty validation partition. That alias is now supported. Corrected data were
-rebuilt separately under `data/processed/helpsteer2_validation_audit`; existing
-partitions and embeddings were preserved. Do not run the full grid against the
-old empty validation set. Establish corrected partitions, update pair mappings,
-and encode missing validation/test inputs first.
-
-Before the full grid, predefine a small pilot (e.g. budget 4000, alpha=0, seed=0;
-select regularization using official validation only), then evaluate once on
-original RewardBench. Report official section/subset scores, score ties, and
-prompt-cluster uncertainty rather than only pooled accuracy. Predefine what
-counts as useful signal (for example, overall score above 55% with a lower
-95% confidence bound above 50%; this is a practical threshold, not a theorem).
-If RewardBench results drive architecture changes, disclose that this is
-exploratory benchmark feedback; it no longer meets the plan's strict independent
-test-only claim. Use a separate external development benchmark when preserving
-that claim is essential. Near-chance external performance alone does not prove
-insufficient linear expressiveness: distinguish in-domain underfitting from
-domain shift and check labels, truncation, pooling, and scoring first.
-
-After installing `requirements-embeddings.txt`, run:
-
-```bash
-python scripts/cache_embeddings.py
-```
-
-This reads the **full** processed training partition, official validation, and
-fixed test partition. It encodes each unique formatted prompt-response input
-once and shares vectors across partitions. Each split keeps its own pair mapping.
-Budget subsets and seeds select from the training mapping; they do not need
-separate embedding runs. Strengths and labels remain in the processed source
-files and never enter the encoder input. Test vectors are not used to fit the
-reward head or select hyperparameters.
-
-Default storage (ignored by Git):
-
-```text
-data/embeddings/qwen3-0.6b/
-  CURRENT                       # points to the published snapshot
-  snapshots/<snapshot-id>/
-    metadata.json               # pinned model commit and encoding settings
-    embeddings.npy              # float32 vector matrix
-    index.json                  # input hash -> matrix row
-    pairs/
-      train.jsonl               # pair_id -> chosen/rejected input hashes
-      validation.jsonl
-      test.jsonl
-```
-
-Every completed split publishes a new immutable snapshot by atomically replacing
-`CURRENT`. Older snapshots are retained to keep existing readers safe. A crash
-during encoding leaves previously published splits available; rerun to compute
-the unfinished split's missing vectors. There is no per-batch checkpoint.
-`.writer.lock` prevents simultaneous writers. After a crashed process, remove
-that lock only after confirming no cache writer is running.
-
-Reruns hash the current inputs and compute only missing unique vectors. A fully
-populated cache does not load the model or require network access when
-`--revision` is omitted. The initial run resolves the model revision to a commit;
-later runs reuse that commit. `--revision` may explicitly select a commit/tag.
-Changing the commit or `--max-length` requires a different `--cache-dir`; the
-script rejects incompatible reuse. Input formatting, pooling, normalization,
-padding, truncation, and storage dtype are also part of the cache identity.
-Exact text is hashed without whitespace normalization.
-
-Options include `--data-dir`, `--cache-dir`, `--splits train validation test`,
-`--batch-size`, `--max-length`, `--device`, and `--revision`. Defaults for batching
-and truncation match the uncached script. Only this cache command deduplicates
-and reuses vectors; `embed_helpsteer2.py` remains an uncached export command.
-
-Load a particular budget in its original subset order:
-
-```python
-import sys
-from pathlib import Path
-sys.path.insert(0, "scripts")
-from cache_embeddings import EmbeddingCache
-from embed_helpsteer2 import load_rows
-
-cache = EmbeddingCache(Path("data/embeddings/qwen3-0.6b"))
-subset = load_rows(Path("data/processed/helpsteer2/subsets/seed_0/budget_250.jsonl"))
-batch = cache.get_pairs("train", [row["pair_id"] for row in subset])
-differences = batch["chosen"] - batch["rejected"]
-validation = cache.get_pairs("validation")
-test = cache.get_pairs("test")
-```
 
 ## LoRA objective comparison
 

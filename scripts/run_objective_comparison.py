@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+DEFAULT_MODEL = Path('data/models/Qwen3-0.6B')
 DEFAULT_ROOT = Path('data/runs/objective_lr_comparison')
 OBJECTIVES = ('bt', 'weighted-bt', 'ordinal')
 LEARNING_RATES = (3e-4,)
@@ -55,7 +56,7 @@ def curve_diagnostic(report):
             'minimum_objective_loss': min(h['validation']['objective_loss'] for h in history)}
 
 
-def build_command(config, epochs, folder, model):
+def build_command(config, epochs, folder, model=DEFAULT_MODEL):
     command = [sys.executable, '-u', 'scripts/train_lora_bt.py',
                '--budget', str(config['budget']), '--seed', str(config['seed']),
                '--objective', config['objective'], '--learning-rate', str(config['learning_rate']),
@@ -135,8 +136,7 @@ def summarize(root, status, active=None, failure=None):
 
 
 def prepare(root, model):
-    from embed_helpsteer2 import load_rows
-    from train_bt import validate_splits
+    from reward_data import load_rows, validate_splits
     data = Path('data/processed/helpsteer2')
     partitions = {n: load_rows(data / f'{n}.jsonl') for n in ('train', 'validation', 'test')}
     paths = [data / f'{n}.jsonl' for n in partitions]
@@ -151,7 +151,7 @@ def prepare(root, model):
             subsets[budget] = {r['pair_id'] for r in subset}
             paths.append(path)
     paths.extend(Path('scripts') / n for n in
-                 ('train_lora_bt.py', 'reward_inputs.py', 'run_objective_comparison.py', 'plot_objective_comparison.py'))
+                 ('train_lora_bt.py', 'reward_inputs.py', 'reward_data.py', 'run_objective_comparison.py', 'plot_objective_comparison.py'))
     paths.extend(Path(model) / n for n in ('config.json', 'tokenizer_config.json'))
     protocol = {'model': str(model), 'objectives': list(OBJECTIVES),
                 'weighted_bt_alpha': 1, 'weighted_bt_normalization': 'mean magnitude over training subset',
@@ -237,7 +237,7 @@ def run_trial(root, config, epochs, model):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=DEFAULT_ROOT)
-    parser.add_argument('--model', type=Path, default=Path('data/models/Qwen3-0.6B'),
+    parser.add_argument('--model', type=Path, default=DEFAULT_MODEL,
                         help='Path to the base model directory (default: data/models/Qwen3-0.6B)')
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
