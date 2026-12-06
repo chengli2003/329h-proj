@@ -166,7 +166,7 @@ its own preset grid, so the explicit loop keeps the budgets and seeds visible.
 ```
 
 To reproduce the separate 4,000-pair learning-rate follow-up, run that budget
-with seed 0 and `--learning-rate 1e-4` under a separate output root.
+with seed 0 and `--learning-rate 3e-4` under a separate output root.
 
 ## 4. Score held-out checkpoints and bootstrap the results
 
